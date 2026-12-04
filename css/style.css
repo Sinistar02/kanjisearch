@@ -536,7 +536,7 @@ html.egg-quake body *:not(.egg-layer):not(.egg-layer *):not(svg *) {
   50% { translate: calc(var(--quake-x, 3px) * -1) calc(var(--quake-y, 0px) * -1); }
 }
 
-/* 이스터에그가 화면 위에 덧씌우는 요소들(egg-layer: 손, 마지막 화면, 디버그 타이머)은
+/* 이스터에그가 화면 위에 덧씌우는 요소들(egg-layer: 손, 마지막 화면)은
    위의 어둠·흔들림 규칙에서 빠진다. */
 
 /* 거대한 손: 화면 양옆에서 일정한 속도로 밀려 들어온다. --egg-reach 는 0(화면 밖)~1(다 나타남),
@@ -600,22 +600,6 @@ html.egg-ended {
   user-select: none;
   -webkit-user-drag: none;
   -webkit-touch-callout: none;
-}
-
-/* 디버그용 타이머 (T 키로 표시/숨김) */
-.egg-timer {
-  position: fixed;
-  left: 12px;
-  bottom: 12px;
-  z-index: 300;
-  padding: 6px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 8px;
-  background: rgba(17, 24, 39, 0.88);
-  color: #fff;
-  font: 600 13px/1.4 ui-monospace, Consolas, "Malgun Gothic", monospace;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
 }
 
 .cand.is-best::after {

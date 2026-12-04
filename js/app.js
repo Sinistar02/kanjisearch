@@ -119,11 +119,7 @@
     return count;
   }
 
-  // 디버그용 A 키를 누르면 켜진다. 획이 몇 개든 3단계로 친다(새로고침 전까지).
-  var eggForced = false;
-
   function eggStage() {
-    if (eggForced) return EGG_STAGES[0];
     var total = strokes.length;
     if (total < EGG_STAGES[EGG_STAGES.length - 1].foreign) return null; // 획 수가 모자라면 셀 필요도 없다
     var foreign = foreignCount();
@@ -169,11 +165,6 @@
     endImage: "images/egg/endtext.png", // 마지막 화면 한가운데에 원본 크기 그대로 놓이는 문구 그림
     endText: "もう逃げられない", // 그 그림에 적힌 문구 (화면에는 보이지 않는 대체 텍스트로만 쓴다)
     endTip: "警告したはずなのに", // 그림에 커서를 올리면 뜨는 툴팁
-    // 디버그용 단축키. T: 타이머 표시/숨김, S: debugSkip 초 건너뛰기,
-    // A: 지금 상태와 상관없이 곧바로 3단계의 debugJump 초 시점으로 이동
-    debugKeys: true,
-    debugSkip: 20,
-    debugJump: 180,
   };
   var ALARM_CHARS = Array.from(EGG_STAGES[0].chars);
   var hauntStart = null; // 3단계에 들어선 시각(performance.now). 3단계가 아니면 null
@@ -181,8 +172,7 @@
     hauntBase = [248, 250, 252],
     hauntJitterAt = 0;
   var quaking = false,
-    quakeObserver = null,
-    timerBox = null;
+    quakeObserver = null;
   var darkLevel = 0,
     darkItems = [],
     darkSeen = new WeakSet(),
@@ -211,7 +201,7 @@
 
   /** 요소마다 흔들릴 방향·빠르기·엇박자를 따로 정해 준다. 폭은 어느 요소든 quakeSize 픽셀. */
   function quakeVars(node) {
-    // 그림 속 도형은 따로 흔들지 않는다. 손·마지막 화면·디버그 타이머(egg-layer)는 흔들림의 영향을 받지 않는다
+    // 그림 속 도형은 따로 흔들지 않는다. 손·마지막 화면(egg-layer)은 흔들림의 영향을 받지 않는다
     if (
       node.nodeType !== 1 ||
       node.ownerSVGElement ||
@@ -485,28 +475,6 @@
     },
     true,
   );
-
-  function updateTimer() {
-    if (!timerBox || timerBox.hidden) return;
-    if (hauntStart === null) {
-      timerBox.textContent = "3단계 아님 · 타이머 정지";
-      return;
-    }
-    if (ended) {
-      timerBox.textContent = "끝 · 새로고침 전까지 유지";
-      return;
-    }
-    var t = hauntElapsed(),
-      min = Math.floor(t / 60),
-      sec = t - min * 60;
-    timerBox.textContent =
-      "3단계 진입 후 " +
-      (min < 10 ? "0" : "") +
-      min +
-      ":" +
-      (sec < 10 ? "0" : "") +
-      sec.toFixed(1);
-  }
 
   // ── 거대한 손 ─────────────────────────────────────────────────────────────
   // 화면 높이를 가득 채우도록 키운 손이 양옆에서 일정한 속도로 밀려 들어온다. 오른쪽 손은 그림 그대로,
@@ -826,13 +794,12 @@
     screen.appendChild(image);
     // 가려진 뒤쪽 화면은 더 이상 만질 수도, 키보드로 닿을 수도 없다
     Array.prototype.forEach.call(document.body.children, function (node) {
-      if (node === timerBox || node.tagName === "SCRIPT") return;
+      if (node.tagName === "SCRIPT") return;
       node.inert = true;
       node.setAttribute("aria-hidden", "true");
     });
     document.body.appendChild(screen);
     document.documentElement.classList.add("egg-ended");
-    updateTimer();
   }
 
   /** 지금까지 흐른 시간에 맞춰 화면을 맞춘다. */
@@ -904,8 +871,6 @@
 
     // 6) 위험 소리: dangerStart 부터 마지막 화면 전까지 되풀이된다.
     setDanger(t >= HAUNT.dangerStart);
-
-    updateTimer();
   }
 
   function hauntTick() {
@@ -939,39 +904,6 @@
       lastFled = 0;
       setEggMode(null);
     }
-    updateTimer();
-  }
-
-  if (HAUNT.debugKeys) {
-    document.addEventListener("keydown", function (e) {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      var target = e.target,
-        tag = target && target.tagName;
-      // 검색어를 치는 중에는 끼어들지 않는다
-      if (
-        tag === "TEXTAREA" ||
-        (tag === "INPUT" && target.type !== "checkbox") ||
-        (target && target.isContentEditable)
-      )
-        return;
-      if (e.code === "KeyT" && !e.repeat) {
-        if (!timerBox) {
-          timerBox = el("div", "egg-timer egg-layer");
-          timerBox.hidden = true;
-          document.body.appendChild(timerBox);
-        }
-        timerBox.hidden = !timerBox.hidden;
-        updateTimer();
-      } else if (e.code === "KeyS" && hauntStart !== null && !ended) {
-        hauntStart -= HAUNT.debugSkip * 1000;
-        hauntRender();
-      } else if (e.code === "KeyA" && !e.repeat && !ended && recognizer) {
-        eggForced = true;
-        recognize(); // 3단계가 아니었다면 여기서 3단계에 들어선다
-        hauntStart = performance.now() - HAUNT.debugJump * 1000;
-        hauntRender();
-      }
-    });
   }
 
   function recognize() {

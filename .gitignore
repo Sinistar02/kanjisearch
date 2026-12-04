@@ -1,0 +1,3 @@
+# 빌드에만 쓰는 원본 데이터 (tools/README 대신 README.md의 "데이터 다시 만들기" 참고)
+tools/raw/
+__pycache__/

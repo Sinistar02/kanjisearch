@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>인식 엔진 평가 (개발용)</title>
+</head>
+<body>
+<p>개발용 페이지입니다. 견본 글자를 일부러 찌그러뜨려 인식 엔진에 넣고 정답률을 잽니다. 콘솔에서 <code>Eval.runAll()</code> 을 실행하세요.</p>
+<pre id="out"></pre>
+<script src="../data/strokes.js"></script>
+<script src="../data/dict.js"></script>
+<script src="../js/recognizer.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  function rngFrom(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function gaussFrom(rng) {
+    return function () {
+      var u = 0, v = 0;
+      while (u === 0) u = rng();
+      while (v === 0) v = rng();
+      return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+    };
+  }
+
+  function densify(s, step) {
+    var out = [[s[0], s[1]]];
+    for (var p = 2; p < s.length; p += 2) {
+      var x0 = s[p - 2], y0 = s[p - 1], dx = s[p] - x0, dy = s[p + 1] - y0;
+      var n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / step));
+      for (var k = 1; k <= n; k++) out.push([x0 + dx * k / n, y0 + dy * k / n]);
+    }
+    return out;
+  }
+
+  /** 끝의 삐침(갈고리)을 떼어 낸다: 마지막 짧은 꺾임 구간을 버린다. */
+  function dropHook(s) {
+    if (s.length < 6) return s;
+    var n = s.length / 2, total = 0, i;
+    for (i = 1; i < n; i++) total += Math.hypot(s[i * 2] - s[i * 2 - 2], s[i * 2 + 1] - s[i * 2 - 1]);
+    var last = Math.hypot(s[n * 2 - 2] - s[n * 2 - 4], s[n * 2 - 1] - s[n * 2 - 3]);
+    if (last < total * 0.2) return s.slice(0, s.length - 2);
+    return s;
+  }
+
+  var SCENARIOS = {
+    clean: {},
+    mild: { aspect: 0.08, rot: 3, shear: 0.05, warp: 0.08, pos: 0.02, sscale: 0.06, srot: 3, jit: 0.008 },
+    hard: { aspect: 0.15, rot: 6, shear: 0.10, warp: 0.15, pos: 0.035, sscale: 0.12, srot: 6, jit: 0.015 },
+    mildShuffle: { aspect: 0.08, rot: 3, shear: 0.05, warp: 0.08, pos: 0.02, sscale: 0.06, srot: 3, jit: 0.008, shuffle: 1 },
+    mildMerge: { aspect: 0.08, rot: 3, shear: 0.05, warp: 0.08, pos: 0.02, sscale: 0.06, srot: 3, jit: 0.008, merge: 0.25 },
+    mildReverse: { aspect: 0.08, rot: 3, shear: 0.05, warp: 0.08, pos: 0.02, sscale: 0.06, srot: 3, jit: 0.008, reverse: 0.2 },
+    mildSwap: { aspect: 0.08, rot: 3, shear: 0.05, warp: 0.08, pos: 0.02, sscale: 0.06, srot: 3, jit: 0.008, swap: 0.3 },
+    hardAll: { aspect: 0.15, rot: 6, shear: 0.10, warp: 0.15, pos: 0.035, sscale: 0.12, srot: 6, jit: 0.015, shuffle: 1, merge: 0.15, reverse: 0.1, hook: 0.5 },
+    learner: { aspect: 0.12, rot: 4, shear: 0.07, warp: 0.12, pos: 0.03, sscale: 0.10, srot: 5, jit: 0.012, swap: 0.3, merge: 0.12, split: 0.1, hook: 0.6 }
+  };
+
+  function distort(strokes, o, rng) {
+    var g = gaussFrom(rng), i;
+    var S = strokes.map(function (s) {
+      if (o.hook && rng() < o.hook) s = dropHook(s);
+      return densify(s, 0.03);
+    });
+    var sx = Math.exp(g() * (o.aspect || 0)), sy = Math.exp(g() * (o.aspect || 0));
+    var rot = g() * (o.rot || 0) * Math.PI / 180, sh = g() * (o.shear || 0);
+    var gx = Math.exp(g() * (o.warp || 0)), gy = Math.exp(g() * (o.warp || 0));
+    var cs = Math.cos(rot), sn = Math.sin(rot);
+    S = S.map(function (s) {
+      return s.map(function (p) {
+        var x = Math.pow(Math.min(1, Math.max(0, p[0])), gx) - 0.5;
+        var y = Math.pow(Math.min(1, Math.max(0, p[1])), gy) - 0.5;
+        x += sh * y;
+        return [(x * cs - y * sn) * sx, (x * sn + y * cs) * sy];
+      });
+    });
+    S = S.map(function (s) {
+      var cx = 0, cy = 0;
+      s.forEach(function (p) { cx += p[0]; cy += p[1]; });
+      cx /= s.length; cy /= s.length;
+      var ox = g() * (o.pos || 0), oy = g() * (o.pos || 0);
+      var sc = Math.exp(g() * (o.sscale || 0)), r = g() * (o.srot || 0) * Math.PI / 180;
+      var c = Math.cos(r), n = Math.sin(r);
+      var a1 = g() * (o.jit || 0), a2 = g() * (o.jit || 0), p1 = rng() * 6.28, p2 = rng() * 6.28;
+      var f1 = 1 + rng() * 2, f2 = 1 + rng() * 2, L = Math.max(1, s.length - 1);
+      return s.map(function (p, k) {
+        var x = (p[0] - cx) * sc, y = (p[1] - cy) * sc, t = k / L;
+        return [
+          cx + ox + x * c - y * n + a1 * Math.sin(p1 + f1 * Math.PI * t),
+          cy + oy + x * n + y * c + a2 * Math.sin(p2 + f2 * Math.PI * t)
+        ];
+      });
+    });
+    if (o.swap) {
+      for (i = 0; i + 1 < S.length; i++) {
+        if (rng() < o.swap) { var tmp = S[i]; S[i] = S[i + 1]; S[i + 1] = tmp; i++; }
+      }
+    }
+    if (o.shuffle) {
+      for (i = S.length - 1; i > 0; i--) {
+        var j = Math.floor(rng() * (i + 1)), t2 = S[i]; S[i] = S[j]; S[j] = t2;
+      }
+    }
+    if (o.merge) {
+      var M = [];
+      for (i = 0; i < S.length; i++) {
+        if (M.length && rng() < o.merge) M[M.length - 1] = M[M.length - 1].concat(S[i]);
+        else M.push(S[i]);
+      }
+      S = M;
+    }
+    if (o.split) {
+      var Q = [];
+      S.forEach(function (s) {
+        if (s.length >= 6 && rng() < o.split) {
+          var h = Math.floor(s.length / 2);
+          Q.push(s.slice(0, h + 1), s.slice(h));
+        } else Q.push(s);
+      });
+      S = Q;
+    }
+    if (o.reverse) {
+      S = S.map(function (s) { return rng() < o.reverse ? s.slice().reverse() : s; });
+    }
+    return S.map(function (s) { return s.map(function (p) { return [p[0] * 300 + 200, p[1] * 300 + 200]; }); });
+  }
+
+  var rec = null, common = null;
+
+  function getRec(fresh) {
+    if (!rec || fresh) {
+      rec = new KanjiRecognizer(window.KANJI_STROKES);
+      if (window.EVAL_PRIOR) {
+        window.KANJI_DICT.split('\n').forEach(function (line) {
+          var f = line.split('\t'), grade = +f[6];
+          if (grade) rec.setPrior(f[0], grade <= 8 ? window.EVAL_PRIOR : window.EVAL_PRIOR / 2);
+        });
+      }
+      rec.ensureReady();
+    }
+    return rec;
+  }
+
+  function sample(set, n, seed) {
+    var r = getRec(), rng = rngFrom(seed), pool = [], i;
+    if (!common) common = window.KANJI_DICT.split('\n').map(function (l) { return l.split('\t')[0]; });
+    if (set === 'common') pool = common.slice(0, 2136);
+    else if (set === 'rare') pool = common.slice(2136);
+    else if (set === 'kana') pool = r.chars.filter(function (c, i) { return r.isKana[i]; });
+    else pool = common.slice();
+    pool = pool.filter(function (c) { return r.index[c] !== undefined; });
+    for (i = pool.length - 1; i > 0; i--) {
+      var j = Math.floor(rng() * (i + 1)), t = pool[i]; pool[i] = pool[j]; pool[j] = t;
+    }
+    return pool.slice(0, n);
+  }
+
+  function run(name, set, n, seed, opts) {
+    var r = getRec(), chars = sample(set, n, seed || 1), o = SCENARIOS[name], rng = rngFrom((seed || 1) * 7919 + 13);
+    var top1 = 0, top8 = 0, t0 = performance.now(), miss = [];
+    chars.forEach(function (ch) {
+      var input = distort(r.templateStrokes(r.index[ch]), o, rng);
+      var res = r.recognize(input, opts || { count: 8 });
+      var pos = res.map(function (x) { return x.char; }).indexOf(ch);
+      if (pos === 0) top1++;
+      if (pos >= 0) top8++; else if (miss.length < 12) miss.push(ch + '→' + res.slice(0, 3).map(function (x) { return x.char; }).join(''));
+    });
+    return {
+      scenario: name, set: set, n: chars.length,
+      top1: +(100 * top1 / chars.length).toFixed(1), top8: +(100 * top8 / chars.length).toFixed(1),
+      ms: +((performance.now() - t0) / chars.length).toFixed(1), miss: miss.join(' ')
+    };
+  }
+
+  function runAll(set, n, names, opts) {
+    names = names || Object.keys(SCENARIOS);
+    var rows = names.map(function (nm) { return run(nm, set || 'all', n || 200, 1, opts); });
+    document.getElementById('out').textContent = rows.map(function (x) { return JSON.stringify(x); }).join('\n');
+    return rows;
+  }
+
+  window.Eval = { run: run, runAll: runAll, distort: distort, SCENARIOS: SCENARIOS, getRec: getRec, sample: sample };
+})();
+</script>
+</body>
+</html>

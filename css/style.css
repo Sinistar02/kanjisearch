@@ -432,10 +432,154 @@ svg {
   transform: scale(0.95);
 }
 
+/* 칸 안의 글자. 글자만 따로 흔들 수 있게 요소로 감싸 둔다. */
+.cand-glyph {
+  display: block;
+}
+
 /* 이스터에그 마지막 단계에서만: 후보 글씨를 굵고 붉게 (js/app.js 의 EGG_STAGES) */
 .cands.is-alarm .cand {
   color: #dc2626;
   font-weight: 700;
+}
+
+/* 이스터에그 3단계 3분 뒤부터(js/app.js 의 HAUNT.fleeStart) '逃'로 바뀐 칸: 검은 바탕에 붉은 윤곽선 */
+.cand.is-fled,
+.cand.is-fled:hover {
+  border-color: #dc2626;
+  background: #000;
+  box-shadow: none;
+}
+
+.cand.is-fled::before {
+  border-color: transparent;
+}
+
+/* 어둠이 다 내린 뒤: 후보 칸과 손글씨 입력란을 뺀 모든 요소의 바탕이 검다.
+   서서히 어두워지는 과정은 js/app.js 가 요소마다 처리하고, 여기서는 호버 때 밝아지는 바탕까지 마저 덮는다.
+   테두리·윤곽선·글자색은 건드리지 않으므로 그대로 남는다. */
+html.egg-pitch body *:not(.cand):not(.cand *):not(.pad):not(.pad *):not(.egg-layer):not(.egg-layer *) {
+  background-color: #000 !important;
+  background-image: none !important;
+}
+
+/* 버튼 잠금: 글자가 바뀌기 시작하면 모든 버튼(가나 스위치 포함)이 먹통이 된다.
+   누르는 동작 자체는 js/app.js 가 막고, 여기서는 호버·누름 반응을 없앤다. */
+html.egg-locked button,
+html.egg-locked .kana-toggle {
+  cursor: default;
+  transform: none !important;
+  filter: none !important;
+}
+
+html.egg-locked button:not(.pad-refresh) {
+  pointer-events: none; /* 입력란 안의 버튼은 그대로 둔다: 통과시키면 그 자리에 획이 그어진다 */
+}
+
+html.egg-locked .pad-refresh,
+html.egg-locked .pad-refresh:hover {
+  background: transparent;
+  color: var(--faint);
+}
+
+/* 이스터에그 3단계가 오래 이어졌을 때: 사이트의 모든 요소가 제각기 흔들린다 (js/app.js 의 HAUNT).
+   방향·빠르기·엇박자는 요소마다 js 가 정해 준다. 폭은 요소 크기와 무관하게 고정(3픽셀)이다.
+   부드럽게 오가지 않고(step-end) 제 방향의 양 끝 두 자리를 툭툭 건너뛴다.
+   transform 이 아니라 translate 속성을 써서 호버 효과 등 기존 transform 과 겹치지 않게 한다.
+   아이콘·로고 그림 속의 선과 도형은 따로 흔들지 않는다(그림 전체가 한 덩어리로 흔들린다). */
+html.egg-quake {
+  overflow-x: hidden; /* 좌우로 밀려난 요소 때문에 가로 스크롤이 생겼다 사라지는 것을 막는다 */
+}
+
+html.egg-quake body *:not(.egg-layer):not(.egg-layer *):not(svg *) {
+  animation: egg-quake var(--quake-time, 0.1s) step-end var(--quake-delay, 0s) infinite;
+}
+
+@keyframes egg-quake {
+  0%, 100% { translate: var(--quake-x, 3px) var(--quake-y, 0px); }
+  50% { translate: calc(var(--quake-x, 3px) * -1) calc(var(--quake-y, 0px) * -1); }
+}
+
+/* 이스터에그가 화면 위에 덧씌우는 요소들(egg-layer: 손, 마지막 화면, 디버그 타이머)은
+   위의 어둠·흔들림 규칙에서 빠진다. */
+
+/* 거대한 손: 화면 양옆에서 일정한 속도로 밀려 들어온다. --egg-reach 는 0(화면 밖)~1(다 나타남),
+   --egg-cover 는 다 나타났을 때 손 하나가 덮는 폭. 둘 다 js/app.js 가 넣는다. */
+.egg-hands {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.egg-hand {
+  position: absolute;
+  top: 50%;
+  width: auto;
+  max-width: none;
+  transform: translateY(-50%);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 오른쪽 손: 손끝(그림의 왼쪽 끝)이 화면 오른쪽 끝에서 출발해 왼쪽으로 */
+.egg-hand.is-right {
+  left: calc(100% - var(--egg-reach, 0) * var(--egg-cover, 60%));
+}
+
+/* 왼쪽 손: 같은 그림을 좌우로 뒤집어, 손끝이 화면 왼쪽 끝에서 출발해 오른쪽으로 */
+.egg-hand.is-left {
+  right: calc(100% - var(--egg-reach, 0) * var(--egg-cover, 60%));
+  transform: translateY(-50%) scaleX(-1);
+}
+
+/* 마지막 화면: 온통 검은 화면 한가운데에 굵고 붉은 문구만 남는다 */
+html.egg-ended {
+  overflow: hidden;
+}
+
+.egg-end {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #000;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 문구 그림: 원본 크기 그대로(늘리거나 줄이지 않는다) 화면 한가운데에 놓는다. */
+.egg-end-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: none;
+  cursor: default;
+  /* 그림을 키워 보여 줄 때의 처리는 브라우저 기본(부드럽게 보간)에 맡긴다. */
+  /* 드래그나 전체 선택으로 그림이 블록으로 잡히거나 끌려 나오지 않게 한다. 툴팁은 그대로 뜬다. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+
+/* 디버그용 타이머 (T 키로 표시/숨김) */
+.egg-timer {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 300;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  background: rgba(17, 24, 39, 0.88);
+  color: #fff;
+  font: 600 13px/1.4 ui-monospace, Consolas, "Malgun Gothic", monospace;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 .cand.is-best::after {
@@ -929,6 +1073,7 @@ svg {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

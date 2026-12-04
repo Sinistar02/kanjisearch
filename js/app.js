@@ -143,6 +143,16 @@
     fleeStep: 1, // 한 칸씩 바뀌는 간격
     fleeChar: "逃",
     fleeShake: 2, // 바뀐 글자가 상하좌우로 흔들리는 최대 폭(픽셀)
+    suggestSwap: 4, // 후보가 모두 3단계 글자(彼)인 동안, 검색 추천 목록에서 그 글자로 바뀌는 항목 수
+    titleRepeat: 40, // 후보가 모두 fleeChar(逃)가 되면 머리말의 제목이 그 글자 이만큼으로 바뀐다
+    tabTitle: "彼は目覚めた", // 같은 때 브라우저 탭의 제목은 이 문구로 바뀐다
+    // 같은 때 화면의 문구들도 바뀐다
+    fledPlaceholder: "逃げろ逃げろ逃げろ", // 검색창의 안내 문구 ("한자를 검색...")
+    fledSearch: "命取り", // "검색" 버튼
+    fledUndo: "逃げる", // "하나 되돌리기" 버튼
+    fledUndoTip: "もう遅い", // 그 버튼에 커서를 올리면 뜨는 툴팁
+    fledClear: "受け入れる", // "모두 지우기" 버튼
+    fledClearTip: "彼は目覚めた", // 그 버튼에 커서를 올리면 뜨는 툴팁
     quakeStart: 240, // 사이트의 모든 요소가 흔들리기 시작
     quakeSize: 3, // 흔들리는 폭(픽셀). 요소 크기와 무관하게 제자리에서 이만큼씩 벗어난다
     handStart: 255, // 거대한 손이 화면 양옆에서 밀려 들어오기 시작
@@ -850,6 +860,9 @@
       startSound(changeAudio);
     }
     lastFled = fled;
+    // 후보 8칸이 모두 같은 글자인 상태: 다 바뀌기 전에는 3단계 글자(彼), 다 바뀐 뒤에는 fleeChar(逃).
+    // 검색 추천 목록과 사이드바가 이 글자에 물든다 (아래 setEggMode).
+    setEggMode(fled >= candButtons.length ? HAUNT.fleeChar : ALARM_CHARS[0]);
     var now = performance.now(),
       jitter = !reducedMotion.matches && now - hauntJitterAt >= 40;
     if (jitter) hauntJitterAt = now;
@@ -924,6 +937,7 @@
       setHands(-1);
       stopAllSounds();
       lastFled = 0;
+      setEggMode(null);
     }
     updateTimer();
   }
@@ -1198,12 +1212,15 @@
     recognize();
   });
 
-  $("pad-clear").addEventListener("click", function () {
+  /** 그린 획을 모두 지운다. "모두 지우기" 버튼과 입력란 오른쪽 위의 아이콘이 함께 쓴다. */
+  function clearPad() {
     strokes = [];
     current = null;
     draw();
     recognize(); // 획이 없으니 후보 칸이 비고, 이스터에그 타이머도 초기화된다
-  });
+  }
+
+  $("pad-clear").addEventListener("click", clearPad);
 
   kanaToggle.addEventListener("change", recognize);
 
@@ -1211,7 +1228,7 @@
     refreshBtn.classList.remove("is-spinning");
     void refreshBtn.offsetWidth;
     refreshBtn.classList.add("is-spinning");
-    recognize();
+    clearPad();
   });
 
   if (window.ResizeObserver) new ResizeObserver(fitCanvas).observe(pad);
@@ -1232,6 +1249,10 @@
     activeIndex = -1;
   var SUGGEST_MAX = 10,
     RESULT_MAX = 200;
+  // 이스터에그: 후보 8칸이 모두 같은 글자로 바뀌어 있으면 그 글자, 아니면 null (setEggMode 가 바꾼다)
+  var eggMode = null;
+  var sidebarQuery = "", // 사이드바에 결과를 띄운 진짜 검색어
+    sidebarHaunted = false; // 지금 사이드바 내용이 이스터에그 글자로 바뀐 것인지
 
   function meaningOf(entry) {
     if (entry.hun) return entry.hun;
@@ -1283,10 +1304,37 @@
     }
   }
 
+  /**
+   * 이스터에그: 추천 목록의 항목을 후보 칸의 글자로 바꾼다.
+   * 후보가 모두 fleeChar(逃)면 모든 항목을, 그 전(彼)이면 무작위로 고른 suggestSwap 개만 바꾼다.
+   */
+  function hauntedSuggestions(list) {
+    var entry = window.KanjiSearch.query(eggMode, 1)[0];
+    if (!entry) return list;
+    if (eggMode === HAUNT.fleeChar)
+      return list.map(function () {
+        return entry;
+      });
+    var out = list.slice(),
+      slots = list.map(function (_, i) {
+        return i;
+      }),
+      count = Math.min(HAUNT.suggestSwap, slots.length);
+    for (var k = 0; k < count; k++) {
+      var pick = k + Math.floor(Math.random() * (slots.length - k)),
+        tmp = slots[k];
+      slots[k] = slots[pick];
+      slots[pick] = tmp;
+      out[slots[k]] = entry;
+    }
+    return out;
+  }
+
   function updateSuggest() {
     var list = window.KanjiSearch
       ? window.KanjiSearch.query(input.value, SUGGEST_MAX)
       : [];
+    if (list.length && eggMode) list = hauntedSuggestions(list);
     if (!list.length) {
       hideSuggest();
       return;
@@ -1398,10 +1446,8 @@
     return card;
   }
 
-  function runSearch() {
-    var q = input.value.replace(/\s+/g, " ").trim();
-    hideSuggest();
-    if (!q || !window.KanjiSearch) return;
+  /** 검색어 q 의 결과를 사이드바에 그린다. 사이드바를 여닫지는 않는다. */
+  function showResults(q) {
     var list = window.KanjiSearch.query(q, RESULT_MAX);
     sidebarList.textContent = "";
     sidebarCount.textContent =
@@ -1421,6 +1467,15 @@
       );
     }
     sidebarList.scrollTop = 0;
+  }
+
+  function runSearch() {
+    var q = input.value.replace(/\s+/g, " ").trim();
+    hideSuggest();
+    if (!q || !window.KanjiSearch) return;
+    showResults(q);
+    sidebarQuery = q;
+    sidebarHaunted = false;
     if (sidebar.hidden) {
       sidebar.hidden = false;
       workspace.classList.add("has-sidebar");
@@ -1432,6 +1487,133 @@
       sidebar.scrollIntoView
     ) {
       sidebar.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+
+  /**
+   * 이스터에그: 후보 8칸이 모두 같은 글자로 바뀐 순간(char 는 그 글자)이나 그 상태가 풀린 순간(null)에 불린다.
+   * 추천 목록은 그 상태인 동안 계속 그 글자에 물들고(updateSuggest), 열려 있던 목록은 바로 다시 그린다.
+   * 사이드바는 후보가 모두 fleeChar(逃)로 바뀌는 순간에 보이고 있었다면 내용을 그 글자의 결과로 바꾼다.
+   * 그 전 상태(彼)에서는 사이드바를 건드리지 않는다. 逃 상태가 풀리면 원래 검색 결과로 되돌린다.
+   */
+  function setEggMode(char) {
+    if (char === eggMode) return;
+    eggMode = char;
+    setSiteName(char === HAUNT.fleeChar ? char : null);
+    if (!window.KanjiSearch) return;
+    if (!suggest.hidden) updateSuggest();
+    if (sidebar.hidden) return;
+    if (char === HAUNT.fleeChar) {
+      showResults(char);
+      sidebarHaunted = true;
+    } else if (sidebarHaunted) {
+      showResults(sidebarQuery);
+      sidebarHaunted = false;
+    }
+  }
+
+  // ── 이스터에그: 후보가 모두 fleeChar(逃)가 되면 사이트의 제목과 아이콘도 그 글자로 바뀐다 ──
+  // 제목은 브라우저 탭의 제목과 머리말의 "한자 검색", 아이콘은 탭의 작은 아이콘과 머리말 로고 속 글자.
+  var brandName = document.querySelector(".brand-name"),
+    brandLogoText = document.querySelector(".brand-logo text"),
+    siteNameBackup = null; // 바꾸기 전의 값들. 바뀌어 있지 않으면 null
+
+  /** 탭 아이콘으로 쓸 그림: favicon.svg 와 같은 모양에 글자만 char 로 바꾼 것. */
+  function iconDataUrl(char) {
+    var svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">' +
+      '<rect x="1.5" y="1.5" width="37" height="37" rx="8" fill="#FFF4CC" stroke="#F59E0B" stroke-width="3"/>' +
+      '<text x="20" y="28.5" text-anchor="middle" font-size="24" font-weight="700" fill="#F59E0B" ' +
+      "font-family=\"'Noto Sans JP','Yu Gothic','Malgun Gothic',sans-serif\">" +
+      char +
+      "</text></svg>";
+    return "data:image/svg+xml," + encodeURIComponent(svg);
+  }
+
+  /** 탭 아이콘을 바꾼다. 주소만 바꾸면 다시 읽지 않는 브라우저가 있어 링크 요소를 새로 만들어 갈아 끼운다. */
+  function setTabIcon(href) {
+    var old = document.querySelector('link[rel~="icon"]'),
+      link = document.createElement("link");
+    link.rel = "icon";
+    link.type = "image/svg+xml";
+    link.href = href;
+    if (old) old.parentNode.replaceChild(link, old);
+    else document.head.appendChild(link);
+  }
+
+  /** 逃 상태 동안 문구가 바뀌는 곳들. prop 은 바꿀 속성, tipOn 은 툴팁을 달 요소. */
+  function fledLabels() {
+    return [
+      { node: input, prop: "placeholder", text: HAUNT.fledPlaceholder },
+      {
+        node: document.querySelector(".search-btn"),
+        prop: "textContent",
+        text: HAUNT.fledSearch,
+      },
+      {
+        node: document.querySelector("#pad-undo span"),
+        prop: "textContent",
+        text: HAUNT.fledUndo,
+        tip: HAUNT.fledUndoTip,
+        tipOn: $("pad-undo"),
+      },
+      {
+        node: document.querySelector("#pad-clear span"),
+        prop: "textContent",
+        text: HAUNT.fledClear,
+        tip: HAUNT.fledClearTip,
+        tipOn: $("pad-clear"),
+      },
+    ].filter(function (item) {
+      return !!item.node;
+    });
+  }
+
+  /**
+   * char 가 있으면 탭 제목을 tabTitle 로, 머리말 제목을 그 글자 titleRepeat 개로, 아이콘 속 글자를 그 글자로 바꾼다.
+   * 이때 기능 없는 상단 메뉴 버튼들도 사라지고(css 의 egg-fled), 검색창과 버튼들의 문구도 바뀐다.
+   * null 이면 모두 원래대로 되돌린다.
+   */
+  function setSiteName(char) {
+    var root = document.documentElement;
+    if (char) {
+      if (!siteNameBackup) {
+        var icon = document.querySelector('link[rel~="icon"]');
+        siteNameBackup = {
+          title: document.title,
+          name: brandName ? brandName.textContent : "",
+          logo: brandLogoText ? brandLogoText.textContent : "",
+          icon: icon ? icon.getAttribute("href") : "",
+          labels: fledLabels().map(function (item) {
+            return { item: item, text: item.node[item.prop] };
+          }),
+        };
+      }
+      siteNameBackup.labels.forEach(function (saved) {
+        var item = saved.item;
+        item.node[item.prop] = item.text;
+        item.node.lang = "ja";
+        if (item.tip && item.tipOn) item.tipOn.title = item.tip;
+      });
+      document.title = HAUNT.tabTitle;
+      if (brandName)
+        brandName.textContent = new Array(HAUNT.titleRepeat + 1).join(char);
+      if (brandLogoText) brandLogoText.textContent = char;
+      setTabIcon(iconDataUrl(char));
+      root.classList.add("egg-fled");
+    } else if (siteNameBackup) {
+      document.title = siteNameBackup.title;
+      if (brandName) brandName.textContent = siteNameBackup.name;
+      if (brandLogoText) brandLogoText.textContent = siteNameBackup.logo;
+      if (siteNameBackup.icon) setTabIcon(siteNameBackup.icon);
+      siteNameBackup.labels.forEach(function (saved) {
+        var item = saved.item;
+        item.node[item.prop] = saved.text;
+        item.node.removeAttribute("lang");
+        if (item.tipOn) item.tipOn.removeAttribute("title");
+      });
+      root.classList.remove("egg-fled");
+      siteNameBackup = null;
     }
   }
 

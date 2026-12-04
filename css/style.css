@@ -472,14 +472,50 @@ html.egg-locked .kana-toggle {
   filter: none !important;
 }
 
-html.egg-locked button:not(.pad-refresh) {
+html.egg-locked button:not(.pad-refresh):not(.pad-btn) {
   pointer-events: none; /* 입력란 안의 버튼은 그대로 둔다: 통과시키면 그 자리에 획이 그어진다 */
+}
+
+/* 되돌리기·지우기 버튼은 커서를 받게 둔다: 逃 상태에서 툴팁이 떠야 하기 때문.
+   누르는 것은 js 가 막고, 여기서는 호버 때의 반응(.pad-btn:hover)을 평소 값으로 되돌려 없앤다. */
+html.egg-locked .pad-btn:hover {
+  border-color: var(--amber-200);
+  background: linear-gradient(90deg, #fef3c7 0%, #fdeeb5 100%);
+  box-shadow: 0 1px 3px rgba(146, 64, 14, 0.08);
 }
 
 html.egg-locked .pad-refresh,
 html.egg-locked .pad-refresh:hover {
   background: transparent;
   color: var(--faint);
+}
+
+/* 이스터에그: 후보가 모두 '逃'가 되면 머리말의 제목이 그 글자 32개로 바뀐다 (js/app.js 의 setSiteName).
+   화면이 좁아 긴 제목이 다 들어가지 않으면 넘치는 부분은 잘려서, 페이지가 옆으로 늘어나지 않는다. */
+html.egg-fled .brand {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+html.egg-fled .brand-logo {
+  flex: none;
+}
+
+html.egg-fled .brand-name {
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* 같은 때 검색창과 버튼들의 문구가 일본어로 바뀌므로, 그 글자들은 일본어 글꼴로 보여 준다 */
+html.egg-fled .search-input,
+html.egg-fled .search-btn,
+html.egg-fled .pad-btn {
+  font-family: var(--font-ja);
+}
+
+/* 같은 때 기능 없는 상단 메뉴 버튼들은 사라진다 */
+html.egg-fled .nav {
+  display: none;
 }
 
 /* 이스터에그 3단계가 오래 이어졌을 때: 사이트의 모든 요소가 제각기 흔들린다 (js/app.js 의 HAUNT).

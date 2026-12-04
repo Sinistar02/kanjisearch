@@ -189,7 +189,112 @@
     return rows;
   }
 
-  window.Eval = { run: run, runAll: runAll, distort: distort, SCENARIOS: SCENARIOS, getRec: getRec, sample: sample };
+  // ── '한자·가나와 관련성이 매우 낮은 획' 판정(isForeignStroke) 시험 ──────────────────
+
+  /** 획 하나를 사람 손처럼 흔든다: 회전·찌그러짐·완만한 굴곡·잔떨림. */
+  function wobble(s, rng, g) {
+    var d = [], k, cx = 0, cy = 0, minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    densify(s, 3).forEach(function (p) { d.push(p[0], p[1]); });
+    var n = d.length / 2;
+    for (k = 0; k < n; k++) {
+      cx += d[k * 2]; cy += d[k * 2 + 1];
+      minX = Math.min(minX, d[k * 2]); maxX = Math.max(maxX, d[k * 2]);
+      minY = Math.min(minY, d[k * 2 + 1]); maxY = Math.max(maxY, d[k * 2 + 1]);
+    }
+    cx /= n; cy /= n;
+    var size = Math.hypot(maxX - minX, maxY - minY) || 1;
+    var rot = g() * 6 * Math.PI / 180, sx = Math.exp(g() * 0.12), sy = Math.exp(g() * 0.12), sh = g() * 0.1;
+    var c = Math.cos(rot), sn = Math.sin(rot), a1 = g() * 0.035 * size, a2 = g() * 0.035 * size;
+    var p1 = rng() * 6.28, p2 = rng() * 6.28, f1 = 1 + rng() * 2, f2 = 1 + rng() * 2, nx = 0, ny = 0, out = [];
+    for (k = 0; k < n; k++) {
+      var x = d[k * 2] - cx, y = d[k * 2 + 1] - cy, t = k / Math.max(1, n - 1);
+      x += sh * y;
+      nx = nx * 0.7 + g() * size * 0.006;
+      ny = ny * 0.7 + g() * size * 0.006;
+      out.push([
+        300 + (x * c - y * sn) * sx + a1 * Math.sin(p1 + f1 * Math.PI * t) + nx,
+        300 + (x * sn + y * c) * sy + a2 * Math.sin(p2 + f2 * Math.PI * t) + ny
+      ]);
+    }
+    return out;
+  }
+
+  var SCRIBBLES = {
+    zigzag: function (rng) { var n = 5 + Math.floor(rng() * 8), o = [], x = 0; for (var i = 0; i <= n; i++) { o.push(x, (i % 2 ? 1 : -1) * (40 + rng() * 40)); x += 15 + rng() * 25; } return o; },
+    scratch: function (rng) { var n = 5 + Math.floor(rng() * 7), o = [], y = 0; for (var i = 0; i <= n; i++) { o.push((i % 2 ? 1 : -1) * (60 + rng() * 40), y); y += 6 + rng() * 14; } return o; },
+    spiral: function (rng) { var turns = 2 + rng() * 3, o = []; for (var a = 0; a < turns * 6.283; a += 0.2) { var r = 10 + a * 8; o.push(r * Math.cos(a), r * Math.sin(a)); } return o; },
+    loops: function (rng) { var n = 3 + Math.floor(rng() * 5), o = []; for (var t = 0; t < n * 6.283; t += 0.2) o.push(t * 12 - 35 * Math.sin(t), 35 * Math.cos(t)); return o; },
+    circles: function (rng) { var n = 2 + rng() * 2.5, o = []; for (var a = 0; a < n * 6.283; a += 0.2) o.push((60 + 4 * Math.sin(a * 0.37)) * Math.cos(a), (55 + 5 * Math.cos(a * 0.23)) * Math.sin(a)); return o; },
+    tangle: function (rng) {
+      var n = 6 + Math.floor(rng() * 9), P = [], o = [], i;
+      for (i = 0; i < n; i++) P.push([rng() * 200, rng() * 200]);
+      for (i = 0; i < n - 1; i++) {
+        var p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(n - 1, i + 2)];
+        for (var t = 0; t < 1; t += 0.1) {
+          var t2 = t * t, t3 = t2 * t;
+          o.push(
+            0.5 * (2 * p1[0] + (p2[0] - p0[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (3 * p1[0] - p0[0] - 3 * p2[0] + p3[0]) * t3),
+            0.5 * (2 * p1[1] + (p2[1] - p0[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (3 * p1[1] - p0[1] - 3 * p2[1] + p3[1]) * t3));
+        }
+      }
+      return o;
+    },
+    wave: function (rng) { var n = 3 + Math.floor(rng() * 4), o = []; for (var t = 0; t < n * 6.283; t += 0.25) o.push(t * 14, 40 * Math.sin(t)); return o; },
+    star: function () { var o = []; for (var i = 0; i <= 5; i++) { var a = -1.5708 + i * 2 * 6.283 / 5; o.push(80 * Math.cos(a), 80 * Math.sin(a)); } return o; },
+    heart: function () { var o = []; for (var t = 0; t <= 6.3; t += 0.15) o.push(78 * Math.pow(Math.sin(t), 3), -(50 * Math.cos(t) - 20 * Math.cos(2 * t) - 8 * Math.cos(3 * t) - 4 * Math.cos(4 * t))); return o; }
+  };
+
+  function joined(raw, from, count) {
+    var o = [];
+    for (var i = from; i < from + count; i++) for (var k = 0; k < raw[i].length; k++) o.push(raw[i][k]);
+    return o;
+  }
+
+  /**
+   * 정상 획은 낙서로 판정되면 안 되고(0%에 가까워야 함), 낙서는 판정되어야 한다.
+   * 마지막 줄은 획이 많은 한자를 서툴게 쓴 경우 한 글자 안에서 낙서로 판정된 획 수의 최댓값이다
+   * (6 이상이면 이스터에그가 잘못 켜진다는 뜻. 기준은 js/app.js 의 EGG_STAGES).
+   */
+  function foreign(n, seed) {
+    var r = getRec(), rng = rngFrom(seed || 7), g = gaussFrom(rng), rows = [], i, raw, k;
+    n = n || 400;
+    var kana = [];
+    for (i = 0; i < r.size; i++) if (r.isKana[i]) kana.push(i);
+    function rate(make) {
+      var hit = 0;
+      for (var j = 0; j < n; j++) if (r.isForeignStroke(make())) hit++;
+      return +(100 * hit / n).toFixed(1);
+    }
+    function pickWith(min) {
+      for (;;) { var s = r.rawStrokes(Math.floor(rng() * r.size)); if (s.length >= min) return s; }
+    }
+    rows.push('정상 낱획 ' + rate(function () { raw = pickWith(1); return wobble(raw[Math.floor(rng() * raw.length)], rng, g); }) + '%');
+    rows.push('정상 가나 획 ' + rate(function () { raw = r.rawStrokes(kana[Math.floor(rng() * kana.length)]); return wobble(raw[Math.floor(rng() * raw.length)], rng, g); }) + '%');
+    rows.push('두 획 이어 쓰기 ' + rate(function () { raw = pickWith(2); return wobble(joined(raw, Math.floor(rng() * (raw.length - 1)), 2), rng, g); }) + '%');
+    rows.push('세 획 이어 쓰기 ' + rate(function () { raw = pickWith(3); return wobble(joined(raw, Math.floor(rng() * (raw.length - 2)), 3), rng, g); }) + '%');
+    Object.keys(SCRIBBLES).forEach(function (name) {
+      rows.push('낙서 ' + name + ' ' + rate(function () {
+        var s = SCRIBBLES[name](rng), a = name === 'star' || name === 'heart' ? 0 : rng() * 6.283, c = Math.cos(a), sn = Math.sin(a), o = [];
+        for (k = 0; k < s.length; k += 2) o.push(s[k] * c - s[k + 1] * sn, s[k] * sn + s[k + 1] * c);
+        return wobble(o, rng, g);
+      }) + '%');
+    });
+    var worst = 0, total = 0, chars = 0, o = SCENARIOS.learner;
+    for (i = 0; i < 300; i++) {
+      var t = Math.floor(rng() * r.size);
+      if (r.cnts[t] < 8) { i--; continue; }
+      var cnt = 0;
+      distort(r.templateStrokes(t), o, rng).forEach(function (s) { if (r.isForeignStroke(s)) cnt++; });
+      worst = Math.max(worst, cnt);
+      total += cnt;
+      chars++;
+    }
+    rows.push('8획 이상 한자 ' + chars + '자를 서툴게 썼을 때: 낙서로 판정된 획 합계 ' + total + ', 한 글자 최대 ' + worst);
+    document.getElementById('out').textContent = rows.join('\n');
+    return rows;
+  }
+
+  window.Eval = { run: run, runAll: runAll, distort: distort, SCENARIOS: SCENARIOS, getRec: getRec, sample: sample, foreign: foreign };
 })();
 </script>
 </body>

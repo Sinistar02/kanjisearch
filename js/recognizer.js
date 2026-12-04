@@ -31,7 +31,17 @@
     revPenalty: 0.05,    // 획을 거꾸로 그었을 때의 벌점
     mergePenalty: 0.02,  // 획을 잇거나 끊어 썼을 때의 벌점
     skipPenalty: 0.2,    // 짝이 없는 획 하나당 벌점
-    orderPenalty: 0.015  // 획순을 무시한 짝짓기를 썼을 때의 벌점
+    orderPenalty: 0.015, // 획순을 무시한 짝짓기를 썼을 때의 벌점
+
+    // 아래는 '한자·가나와 관련성이 매우 낮은 획' 판정(isForeignStroke)에 쓰는 값
+    shapePoints: 12,        // 획 모양을 비교할 때 쓰는 점 수
+    foreignMinSize: 20,     // 이보다 작은 획(점 등)은 판정하지 않는다 (입력 좌표 단위)
+    foreignSimpleEps: 0.06, // 획을 꺾은선으로 단순화할 때의 허용 오차 (획 크기 대비)
+    foreignSegments: 4,     // 단순화한 선분이 이 개수 이하면 평범한 획으로 본다
+    foreignThreshold: 0.45, // 가장 비슷한 획 모양과의 거리가 이보다 크면 관련성이 매우 낮다고 본다
+    foreignTurning: 800,    // 꺾인 각도의 합(도)이 이보다 크면 모양과 상관없이 낙서로 본다
+    foreignBothTurning: 600,   // 위 두 기준에 조금씩 못 미쳐도, 꺾임이 이만큼 크면서
+    foreignBothThreshold: 0.35 // 모양 거리도 이만큼 크면 낙서로 본다
   };
 
   // ------------------------------------------------------------------ 기하 도구
@@ -316,6 +326,47 @@
     return -v[0];
   }
 
+  // ------------------------------------------------------------------ 획 모양
+
+  var SHAPE_SCALE = 40; // 모양 좌표(평균 반지름 1)를 정수로 담을 때의 배율
+
+  /**
+   * 획 하나를 위치·크기와 무관한 '모양'으로 바꿔 out(길이 2K)에 담는다.
+   * 무게중심을 원점에 두고 평균 반지름을 1로 맞춘 뒤 정수로 만든다. 길이가 없는 획이면 false.
+   */
+  function strokeShape(s, K, out) {
+    var r = resample(s, K), cx = 0, cy = 0, m = 0, k, dx, dy, v;
+    for (k = 0; k < K; k++) { cx += r[k * 2]; cy += r[k * 2 + 1]; }
+    cx /= K;
+    cy /= K;
+    for (k = 0; k < K; k++) {
+      dx = r[k * 2] - cx;
+      dy = r[k * 2 + 1] - cy;
+      m += dx * dx + dy * dy;
+    }
+    m = Math.sqrt(m / K);
+    if (m < 1e-6) return false;
+    m = SHAPE_SCALE / m;
+    for (k = 0; k < K * 2; k++) {
+      v = Math.round((r[k] - (k & 1 ? cy : cx)) * m);
+      out[k] = v > 127 ? 127 : (v < -127 ? -127 : v);
+    }
+    return true;
+  }
+
+  /** 점 목록([x, y] 또는 {x, y})을 [x0, y0, x1, y1, ...] 로 편다. 연달아 겹친 점은 하나로 친다. */
+  function toFlat(src) {
+    var pts = [];
+    for (var k = 0; k < src.length; k++) {
+      var x = src[k].x !== undefined ? src[k].x : src[k][0];
+      var y = src[k].y !== undefined ? src[k].y : src[k][1];
+      var L = pts.length;
+      if (L >= 2 && pts[L - 2] === x && pts[L - 1] === y) continue;
+      pts.push(x, y);
+    }
+    return pts;
+  }
+
   // ------------------------------------------------------------------ 인식기
 
   function KanjiRecognizer(b64) {
@@ -360,6 +411,14 @@
     this._cache = new Map();
     this._C = new Float64Array(64);
     this._dp = new Float64Array(64);
+
+    // 획 모양 사전 (isForeignStroke 용). 처음 필요할 때 또는 prepareShapes()로 만든다.
+    this.shapes = null;
+    this.shapesBuilt = 0;
+    this._shapeList = [];
+    this._shapeSeen = Object.create(null);
+    this._shapeTmp = new Int8Array(P.shapePoints * 2);
+    this._shapeRev = new Int8Array(P.shapePoints * 2);
   }
 
   /**
@@ -371,15 +430,20 @@
     if (t !== undefined) this.prior[t] = value;
   };
 
-  /** 견본 t의 획들을 정규화된 꺾은선으로 돌려준다. */
-  KanjiRecognizer.prototype.templateStrokes = function (t) {
+  /** 견본 t의 획들을 원래 좌표(0~218)의 꺾은선으로 돌려준다. */
+  KanjiRecognizer.prototype.rawStrokes = function (t) {
     var b = this.bytes, pos = this.offs[t], ns = this.cnts[t], out = new Array(ns);
     for (var i = 0; i < ns; i++) {
       var np = b[pos++], s = new Float32Array(np * 2);
       for (var k = 0; k < np * 2; k++) s[k] = b[pos++];
       out[i] = s;
     }
-    return normalize(out);
+    return out;
+  };
+
+  /** 견본 t의 획들을 정규화된 꺾은선으로 돌려준다. */
+  KanjiRecognizer.prototype.templateStrokes = function (t) {
+    return normalize(this.rawStrokes(t));
   };
 
   KanjiRecognizer.prototype._build = function (from, to) {
@@ -497,18 +561,124 @@
     return dDp < dAssign ? dDp : dAssign;
   };
 
+  // ------------------------------------------------------------------ 관련성 낮은 획 판정
+
+  /**
+   * 한자·가나에 실제로 나오는 획 모양을 모은다: 낱획과, 이어 쓴 두 획(흘려 쓸 때 생기는 모양).
+   * 거의 같은 모양은 하나만 담는다.
+   */
+  KanjiRecognizer.prototype._buildShapes = function (from, to) {
+    var K = P.shapePoints, n = K * 2, tmp = this._shapeTmp, seen = this._shapeSeen, list = this._shapeList;
+    function add(s) {
+      if (!strokeShape(s, K, tmp)) return;
+      var key = '', k;
+      for (k = 0; k < n; k++) key += String.fromCharCode(80 + Math.round(tmp[k] / 12));
+      if (seen[key]) return;
+      seen[key] = 1;
+      for (k = 0; k < n; k++) list.push(tmp[k]);
+    }
+    for (var t = from; t < to; t++) {
+      var raw = this.rawStrokes(t);
+      for (var i = 0; i < raw.length; i++) {
+        add(raw[i]);
+        if (i + 1 < raw.length) add(concat(raw[i], raw[i + 1]));
+      }
+    }
+    this.shapesBuilt = to;
+    if (to >= this.size) {
+      this.shapes = Int8Array.from(list);
+      this._shapeList = this._shapeSeen = null;
+    }
+  };
+
+  /** 획 모양 사전을 화면이 멈추지 않도록 조금씩 나눠 미리 만든다. */
+  KanjiRecognizer.prototype.prepareShapes = function () {
+    var self = this;
+    if (this._preparingShapes) return this._preparingShapes;
+    this._preparingShapes = new Promise(function (resolve) {
+      (function chunk() {
+        if (self.shapes) { resolve(); return; }
+        var end = Math.min(self.size, self.shapesBuilt + 250), t0 = Date.now();
+        self._buildShapes(self.shapesBuilt, end);
+        setTimeout(chunk, Date.now() - t0 > 30 ? 8 : 0);
+      })();
+    });
+    return this._preparingShapes;
+  };
+
+  /**
+   * 획 하나의 모양이 한자·가나의 획 모양과 얼마나 다른지.
+   * 0이면 똑같은 모양이 있다는 뜻이고, 클수록 낯선 모양이다. 긋는 방향은 따지지 않는다.
+   * @param flat  [x0, y0, x1, y1, ...]
+   */
+  KanjiRecognizer.prototype.strokeNovelty = function (flat) {
+    if (!this.shapes) this._buildShapes(this.shapesBuilt, this.size);
+    var K = P.shapePoints, n = K * 2, a = this._shapeTmp, b = this._shapeRev, lib = this.shapes, k, d;
+    if (!strokeShape(flat, K, a)) return 0;
+    for (k = 0; k < K; k++) {
+      b[k * 2] = a[n - 2 - k * 2];
+      b[k * 2 + 1] = a[n - 1 - k * 2];
+    }
+    var best = Infinity;
+    for (var off = 0; off < lib.length; off += n) {
+      var s1 = 0, s2 = 0;
+      for (k = 0; k < n; k++) {
+        d = a[k] - lib[off + k];
+        s1 += d * d;
+        d = b[k] - lib[off + k];
+        s2 += d * d;
+        if (s1 >= best && s2 >= best) break;
+      }
+      if (k === n) best = s1 < s2 ? s1 : s2;
+    }
+    return Math.sqrt(best / K) / SHAPE_SCALE;
+  };
+
+  /**
+   * 그은 획 하나가 한자·가나와 관련성이 매우 낮은 획(낙서)인지 판정한다.
+   *  - 점처럼 작은 획, 몇 번 꺾이지 않는 단순한 획은 언제나 평범한 획으로 본다.
+   *    (가로획·세로획·삐침은 물론, 두세 획을 이어 쓴 꺾은선도 여기에 든다.)
+   *  - 그보다 복잡한 획은 두 가지 중 하나라도 해당하면 낙서로 본다.
+   *      · 지그재그나 여러 겹의 고리처럼 꺾인 각도의 합이 지나치게 크다.
+   *      · 한자·가나의 모든 획 모양과 견주어, 가장 비슷한 것과도 크게 다르다.
+   * @param points  점 배열. 점은 [x, y] 또는 {x, y}.
+   */
+  KanjiRecognizer.prototype.isForeignStroke = function (points) {
+    var flat = toFlat(points || []), k;
+    if (flat.length < 6) return false;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (k = 0; k < flat.length; k += 2) {
+      if (flat[k] < minX) minX = flat[k];
+      if (flat[k] > maxX) maxX = flat[k];
+      if (flat[k + 1] < minY) minY = flat[k + 1];
+      if (flat[k + 1] > maxY) maxY = flat[k + 1];
+    }
+    var size = Math.hypot(maxX - minX, maxY - minY);
+    if (size < P.foreignMinSize) return false;
+
+    var line = simplify(flat, P.foreignSimpleEps * size), n = line.length / 2;
+    if (n - 1 <= P.foreignSegments) return false;
+
+    var turning = 0;
+    for (k = 1; k < n - 1; k++) {
+      var a = Math.atan2(line[k * 2 + 1] - line[k * 2 - 1], line[k * 2] - line[k * 2 - 2]);
+      var b = Math.atan2(line[k * 2 + 3] - line[k * 2 + 1], line[k * 2 + 2] - line[k * 2]);
+      var d = Math.abs(b - a);
+      turning += d > Math.PI ? 2 * Math.PI - d : d;
+    }
+    turning *= 180 / Math.PI;
+    if (turning > P.foreignTurning) return true;
+
+    var novelty = this.strokeNovelty(flat);
+    return novelty > P.foreignThreshold ||
+      (turning > P.foreignBothTurning && novelty > P.foreignBothThreshold);
+  };
+
   /** 화면 좌표의 획들을 인식용 꺾은선으로 바꾼다. 점은 [x, y] 또는 {x, y}. */
   function prepareInput(raw) {
     var flat = [];
     for (var i = 0; i < raw.length; i++) {
-      var src = raw[i], pts = [];
-      for (var k = 0; k < src.length; k++) {
-        var x = src[k].x !== undefined ? src[k].x : src[k][0];
-        var y = src[k].y !== undefined ? src[k].y : src[k][1];
-        var L = pts.length;
-        if (L >= 2 && pts[L - 2] === x && pts[L - 1] === y) continue;
-        pts.push(x, y);
-      }
+      var pts = toFlat(raw[i]);
       if (pts.length) flat.push(pts);
     }
     if (!flat.length) return [];

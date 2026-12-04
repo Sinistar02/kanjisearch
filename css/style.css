@@ -432,6 +432,12 @@ svg {
   transform: scale(0.95);
 }
 
+/* 이스터에그 마지막 단계에서만: 후보 글씨를 굵고 붉게 (js/app.js 의 EGG_STAGES) */
+.cands.is-alarm .cand {
+  color: #dc2626;
+  font-weight: 700;
+}
+
 .cand.is-best::after {
   content: "";
   position: absolute;

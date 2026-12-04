@@ -51,7 +51,7 @@ python tools/build_strokes.py tools/raw data/strokes.js
 python tools/build_dict.py tools/raw data/dict.js
 ```
 
-인식 정확도는 `tools/eval.html`을 열어 콘솔에서 `Eval.runAll()`로 잴 수 있습니다.
+인식 정확도는 `tools/eval.html`을 열어 콘솔에서 `Eval.runAll()`로 잴 수 있습니다. 낙서 획 판정(`isForeignStroke`)은 `Eval.foreign()`으로 잽니다.
 
 ## 데이터 출처와 라이선스
 

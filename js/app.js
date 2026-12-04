@@ -34,7 +34,7 @@
       var f = line.split('\t'), grade = +f[6];
       if (grade) recognizer.setPrior(f[0], grade <= 8 ? 0.02 : 0.01);
     });
-    recognizer.prepare();
+    recognizer.prepare().then(function () { recognizer.prepareShapes(); }); // 둘 다 틈틈이 미리 계산해 둔다
   }
 
   var pad = $('pad'), canvas = $('pad-canvas'), ctx = canvas.getContext('2d');
@@ -47,7 +47,11 @@
 
   var INK = '#111111', LINE_WIDTH = 7;
 
-  function showCandidates(list) {
+  var candsBox = $('cands');
+
+  /** 후보 8칸을 채운다. alarm 이 참이면 글씨를 굵고 붉게 한다(이스터에그 마지막 단계 전용). */
+  function showCandidates(list, alarm) {
+    candsBox.classList.toggle('is-alarm', !!alarm);
     candButtons.forEach(function (btn, i) {
       var c = list[i];
       btn.textContent = c ? c.char : '';
@@ -58,8 +62,46 @@
     });
   }
 
+  // 이스터에그: 후보 8칸이 정해진 글자로 고정된다. 단계마다 조건이 둘이고, 하나만 채워도 켜진다.
+  //   foreign — 한자·가나와 관련성이 매우 낮은 획(낙서)이 이 개수 이상
+  //   total   — 낙서든 아니든 입력란의 획이 모두 이 개수 이상
+  // 두 조건이 서로 다른 단계를 가리키면 더 높은 단계를 쓴다(아래 목록을 높은 단계부터 확인).
+  // 지금 입력란에 남아 있는 획만 세므로, 획을 되돌리거나 모두 지워 기준 아래로 내려가면
+  // 그에 맞는 단계(또는 보통의 인식 결과)로 돌아간다.
+  var EGG_STAGES = [
+    { foreign: 12, total: 40, chars: '彼彼彼彼彼彼彼彼', alarm: true },
+    { foreign: 9, total: 35, chars: '止書止書止書止書' },
+    { foreign: 6, total: 30, chars: '止書彼覚今止書良' }
+  ];
+
+  /** 입력란에 있는 낙서 획의 수. 판정은 획마다 한 번만 하고 획에 적어 둔다. */
+  function foreignCount() {
+    var count = 0;
+    for (var i = 0; i < strokes.length; i++) {
+      var s = strokes[i];
+      if (s.foreign === undefined) s.foreign = recognizer.isForeignStroke(s);
+      if (s.foreign) count++;
+    }
+    return count;
+  }
+
+  function eggStage() {
+    var total = strokes.length;
+    if (total < EGG_STAGES[EGG_STAGES.length - 1].foreign) return null; // 획 수가 모자라면 셀 필요도 없다
+    var foreign = foreignCount();
+    for (var i = 0; i < EGG_STAGES.length; i++) {
+      if (foreign >= EGG_STAGES[i].foreign || total >= EGG_STAGES[i].total) return EGG_STAGES[i];
+    }
+    return null;
+  }
+
   function recognize() {
     if (!strokes.length || !recognizer) { showCandidates([]); return; }
+    var egg = eggStage();
+    if (egg) {
+      showCandidates(Array.from(egg.chars).map(function (c) { return { char: c }; }), egg.alarm);
+      return;
+    }
     showCandidates(recognizer.recognize(strokes, { count: candButtons.length, kana: kanaToggle.checked }));
   }
 
